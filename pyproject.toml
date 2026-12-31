@@ -1,0 +1,77 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "pytest-tautology"
+version = "1.0.1"
+description = "Static AST auditing pytest plugin and CLI to detect tautological, assertion-free, and mock-echo tests."
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.10"
+authors = [
+    { name = "Jason", email = "1102978+jasonwmcswain@users.noreply.github.com" },
+]
+keywords = ["pytest", "testing", "ast", "static-analysis", "tautology", "code-quality"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Framework :: Pytest",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Quality Assurance",
+    "Topic :: Software Development :: Testing",
+    "Typing :: Typed",
+]
+dependencies = [
+    "pytest>=8.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest-cov>=5.0",
+    "coverage[toml]>=7.6",
+    "ruff>=0.8",
+    "ty>=0.0.1a1",
+    "build>=1.2",
+    "twine>=5.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/jasonwmcswain/pytest-tautology"
+Repository = "https://github.com/jasonwmcswain/pytest-tautology"
+Issues = "https://github.com/jasonwmcswain/pytest-tautology/issues"
+
+[project.entry-points.pytest11]
+tautology = "pytest_tautology.plugin"
+
+[project.scripts]
+tautology = "pytest_tautology.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/pytest_tautology"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "W", "S"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S603", "S607"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+
+[tool.coverage.run]
+source = ["src/pytest_tautology"]
+
+[tool.coverage.report]
+fail_under = 90
+show_missing = true
