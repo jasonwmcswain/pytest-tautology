@@ -4,18 +4,18 @@
 [![Publish to PyPI](https://github.com/jasonwmcswain/pytest-tautology/actions/workflows/publish.yml/badge.svg)](https://github.com/jasonwmcswain/pytest-tautology/actions/workflows/publish.yml)
 [![PyPI version](https://img.shields.io/pypi/v/pytest-tautology)](https://pypi.org/project/pytest-tautology/)
 [![Python Versions](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-blue)](https://pypi.org/project/pytest-tautology/)
-[![Pytest Compatibility](https://img.shields.io/badge/pytest-%3E%3D8.0%20(8%20%26%209%2B)-blue)](https://docs.pytest.org/)
-[![License](https://img.shields.io/badge/license-Apache--2.0-green)](LICENSE)
+[![Pytest Compatibility](https://img.shields.io/badge/pytest-%3E%3D8.0%20%288%20%26%209%2B%29-blue)](https://docs.pytest.org/)
+[![License](https://img.shields.io/badge/license-Apache--2.0-green)](https://github.com/jasonwmcswain/pytest-tautology/blob/main/LICENSE)
 
 <!-- METRICS-BADGES:START -->
 [![Coverage](https://img.shields.io/badge/coverage-96.9%25-brightgreen)](https://github.com/jasonwmcswain/pytest-tautology/actions/workflows/ci.yml)
 [![Pass Rate](https://img.shields.io/badge/pass%20rate-100%25-brightgreen)](https://github.com/jasonwmcswain/pytest-tautology/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-324%20passed-brightgreen)](https://github.com/jasonwmcswain/pytest-tautology/actions/workflows/ci.yml)
+[![Tests](https://img.shields.io/badge/tests-348%20passed-brightgreen)](https://github.com/jasonwmcswain/pytest-tautology/actions/workflows/ci.yml)
 <!-- METRICS-BADGES:END -->
 [![Type Check](https://img.shields.io/badge/type%20check-ty-blue)](https://github.com/jasonwmcswain/pytest-tautology/actions/workflows/ci.yml)
 [![Code Style & Security](https://img.shields.io/badge/ruff-lint%20%2B%20bandit-261230?logo=ruff)](https://github.com/jasonwmcswain/pytest-tautology/actions/workflows/ci.yml)
-[![Typing](https://img.shields.io/badge/typing-PEP%20561-blue)](src/pytest_tautology/py.typed)
-[![Runtime Dependencies](https://img.shields.io/badge/runtime%20deps-pytest%20only-brightgreen)](pyproject.toml)
+[![Typing](https://img.shields.io/badge/typing-PEP%20561-blue)](https://github.com/jasonwmcswain/pytest-tautology/blob/main/src/pytest_tautology/py.typed)
+[![Runtime Dependencies](https://img.shields.io/badge/runtime%20deps-pytest%20only-brightgreen)](https://github.com/jasonwmcswain/pytest-tautology/blob/main/pyproject.toml)
 [![CI Reporting](https://img.shields.io/badge/SARIF-2.1.0-blue)](https://sarifweb.azurewebsites.net/)
 [![CLI](https://img.shields.io/badge/standalone%20cli-tautology%20check-blue)](#standalone-cli)
 
@@ -103,7 +103,7 @@ tautology check --diff --base origin/main --json .tautology.json
 | **`TAU005`** | `patch-explosion` | `warning` | Tests containing more patch/monkeypatch sites (`@patch`, `with patch`, `mocker.patch`/`spy`, `monkeypatch.setattr`/`setitem`/`delattr`) than `max_mocks` (default: `3`). | Configurable threshold via `--tautology-max-mocks` / `--max-mocks` or `pyproject.toml`. |
 | **`TAU006`** | `sut-self-mocking` | `error` | Patching or monkeypatching the exact symbol under test (e.g., `test_calculate_tax` patching `"billing.calculate_tax"` or `patch.object(TaxService, "calculate_tax")`). | Exact subject-name match (`test_name.removeprefix("test_") == target_symbol`); patching collaborator dependencies does not trigger. |
 | **`TAU007`** | `broad-exception` | `warning` | `try ... except [Exception\|BaseException\|bare]:` handlers with no `assert`, `raise`, `pytest.fail`, or assertion helper; or `pytest.raises(Exception)` / `BaseException` without `match=` and without inspecting `as exc_info`. | Allows `pytest.raises(SpecificError)` without `match=`, handlers that re-raise or assert, and `pytest.raises(Exception, match=...)` or `as exc_info` inspection. |
-| **`TAU008`** | `mirrored-logic` | `info` | Test bodies with McCabe cyclomatic complexity `> 4` (branching, loops, handlers, conditional expressions, `match` cases, nested functions, and compound boolean conditions inside control flow). | Excludes `with` context managers, comprehensions, and `@pytest.mark.parametrize` decorators. |
+| **`TAU008`** | `mirrored-logic` | `info` | Test bodies with McCabe cyclomatic complexity `> 4` (branching, loops, handlers, conditional expressions, refutable/guarded `match` cases, and compound boolean conditions inside control flow, including branching inside nested helpers). | Excludes `with` context managers, comprehensions, branchless nested functions/stubs, irrefutable wildcard `case _:`, and `@pytest.mark.parametrize` decorators. |
 
 ---
 
@@ -311,4 +311,4 @@ uv build && uvx twine check --strict dist/*
 
 ## License
 
-Licensed under the [Apache License 2.0](LICENSE).
+Licensed under the [Apache License 2.0](https://github.com/jasonwmcswain/pytest-tautology/blob/main/LICENSE).
