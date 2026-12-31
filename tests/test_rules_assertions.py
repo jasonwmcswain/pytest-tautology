@@ -364,13 +364,39 @@ class TestTautologicalAssertionRule:
             "assert cond and True",
             "assert cond or other",
             "assert cond or (a == a == b)",
+            'assert User(1, "a") == User(1, "a")',
+            "assert get_singleton() is get_singleton()",
+            "assert parse(raw) == parse(raw)",
+            "assert next(it) == next(it)",
+            "assert (v := step()) == (v := step())",
         ],
     )
     def test_false_positive_guards(self, assertion: str) -> None:
         source = f"""
-        def test_valid(x, y, a, b, c, cond, other, items):
+        def test_valid(x, y, a, b, c, cond, other, items, raw, it):
             {assertion}
         """
+        findings = _check_single(self.rule, source)
+        assert findings == []
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            """
+            async def test_await_self_compare():
+                assert (await fetch()) == (await fetch())
+            """,
+            """
+            def test_yield_self_compare():
+                assert (yield 1) == (yield 1)
+            """,
+            """
+            def test_yield_from_self_compare(gen):
+                assert (yield from gen) == (yield from gen)
+            """,
+        ],
+    )
+    def test_effectful_self_compare_false_positive_guards(self, source: str) -> None:
         findings = _check_single(self.rule, source)
         assert findings == []
 
@@ -410,6 +436,44 @@ class TestVacuousExistenceRule:
         assert finding.test_name == "test_vacuous"
         assert finding.message
         assert finding.remediation_hint
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            """
+            import pytest
+
+            def test_runtime_skip_does_not_suppress_tau003():
+                if not has_env():
+                    pytest.skip("missing env")
+                result = build()
+                assert result is not None
+            """,
+            """
+            import pytest
+
+            def test_runtime_xfail_does_not_suppress_tau003():
+                if is_flaky():
+                    pytest.xfail("known issue")
+                result = build()
+                assert result is not None
+            """,
+            """
+            from pytest import skip
+
+            def test_imported_skip_does_not_suppress_tau003():
+                if not has_env():
+                    skip("missing env")
+                result = build()
+                assert isinstance(result, dict)
+            """,
+        ],
+    )
+    def test_runtime_skip_or_xfail_still_flags_vacuous_assertions(self, source: str) -> None:
+        findings = _check_single(self.rule, source)
+        assert len(findings) == 1
+        assert findings[0].rule_id == "TAU003"
+        assert findings[0].severity == "warning"
 
     @pytest.mark.parametrize(
         "source",

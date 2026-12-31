@@ -11,12 +11,17 @@ from pytest_tautology.core.protocol import Finding, Severity
 
 _ComparableT = TypeVar("_ComparableT", float, str, bytes)
 
-_PYTEST_ASSERTION_CALLS: frozenset[str] = frozenset(
+_PYTEST_VERIFICATION_CALLS: frozenset[str] = frozenset(
     {
         "pytest.raises",
         "pytest.warns",
         "pytest.fail",
         "pytest.deprecated_call",
+    }
+)
+
+_PYTEST_FLOW_CONTROL_CALLS: frozenset[str] = frozenset(
+    {
         "pytest.skip",
         "pytest.xfail",
     }
@@ -136,9 +141,13 @@ def _is_assertion_call(
     call: ast.Call,
     imports: Mapping[str, str],
     helper_prefixes: tuple[str, ...],
+    *,
+    include_flow_control: bool = False,
 ) -> bool:
     """Return True if `call` represents a pytest, unittest, mock, or custom assertion call."""
-    if _is_pytest_call(call, imports, _PYTEST_ASSERTION_CALLS):
+    if _is_pytest_call(call, imports, _PYTEST_VERIFICATION_CALLS):
+        return True
+    if include_flow_control and _is_pytest_call(call, imports, _PYTEST_FLOW_CONTROL_CALLS):
         return True
 
     prefixes = tuple(prefix for prefix in helper_prefixes if prefix)
@@ -161,11 +170,21 @@ def _is_assertion_call(
     return False
 
 
-def _has_non_assert_verification(ctx: ParsedTestContext) -> bool:
+def _has_non_assert_verification(
+    ctx: ParsedTestContext,
+    *,
+    include_flow_control: bool = False,
+) -> bool:
     """Return True if the test body contains any non-`assert` verification call."""
     prefixes = ctx.config.assertion_helper_prefixes
     return any(
-        isinstance(node, ast.Call) and _is_assertion_call(node, ctx.imports, prefixes)
+        isinstance(node, ast.Call)
+        and _is_assertion_call(
+            node,
+            ctx.imports,
+            prefixes,
+            include_flow_control=include_flow_control,
+        )
         for node in _iter_body_nodes(ctx.node.body)
     )
 
@@ -237,13 +256,25 @@ def _eval_constant_compare(left_val: object, op: ast.cmpop, right_val: object) -
     return False
 
 
+def _contains_call_or_effect(expr: ast.expr) -> bool:
+    """Return True if `expr` contains a call or effectful node that may vary per evaluation."""
+    return any(
+        isinstance(node, (ast.Call, ast.Await, ast.Yield, ast.YieldFrom, ast.NamedExpr))
+        for node in ast.walk(expr)
+    )
+
+
 def _compare_pair_tautology_reason(
     left: ast.expr,
     op: ast.cmpop,
     right: ast.expr,
 ) -> str | None:
     """Return an explanation if a single `(left, op, right)` comparison is tautological."""
-    if isinstance(op, (ast.Eq, ast.Is, ast.LtE, ast.GtE)) and ast.dump(left) == ast.dump(right):
+    if (
+        isinstance(op, (ast.Eq, ast.Is, ast.LtE, ast.GtE))
+        and not _contains_call_or_effect(left)
+        and ast.dump(left) == ast.dump(right)
+    ):
         return "compares an expression to itself"
 
     left_is_const, left_val = _extract_scalar_constant(left)
@@ -431,7 +462,7 @@ class AssertionFreeRule:
             return []
         if ctx.assertions:
             return []
-        if _has_non_assert_verification(ctx):
+        if _has_non_assert_verification(ctx, include_flow_control=True):
             return []
 
         return [
