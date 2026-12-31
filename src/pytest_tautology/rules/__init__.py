@@ -9,6 +9,12 @@ from pytest_tautology.rules.assertions import (
     TautologicalAssertionRule,
     VacuousExistenceRule,
 )
+from pytest_tautology.rules.mocking import (
+    MirroredLogicRule,
+    MockEchoRule,
+    PatchExplosionRule,
+    SutSelfMockingRule,
+)
 
 RULE_METADATA: dict[str, tuple[str, Severity, str]] = {
     "TAU001": (
@@ -26,10 +32,30 @@ RULE_METADATA: dict[str, tuple[str, Severity, str]] = {
         "warning",
         "Test only checks existence, type, or bare truthiness without verifying concrete values.",
     ),
+    "TAU004": (
+        "mock-echo",
+        "error",
+        "Test asserts that a direct mock or patched call returns its configured return value.",
+    ),
+    "TAU005": (
+        "patch-explosion",
+        "warning",
+        "Test uses more patches or monkeypatches than the configured maximum.",
+    ),
+    "TAU006": (
+        "sut-self-mocking",
+        "error",
+        "Test patches or mocks the exact function or method name under test.",
+    ),
     "TAU007": (
         "broad-exception",
         "warning",
         "Broad exception handler swallows errors or pytest.raises(Exception) lacks verification.",
+    ),
+    "TAU008": (
+        "mirrored-logic",
+        "info",
+        "Test body has high cyclomatic complexity, suggesting mirrored production logic.",
     ),
 }
 
@@ -40,14 +66,22 @@ def get_builtin_rules() -> list[TautologyRule]:
         AssertionFreeRule(),
         TautologicalAssertionRule(),
         VacuousExistenceRule(),
+        MockEchoRule(),
+        PatchExplosionRule(),
+        SutSelfMockingRule(),
         BroadExceptionRule(),
+        MirroredLogicRule(),
     ]
 
 
 __all__ = [
     "AssertionFreeRule",
     "BroadExceptionRule",
+    "MirroredLogicRule",
+    "MockEchoRule",
+    "PatchExplosionRule",
     "RULE_METADATA",
+    "SutSelfMockingRule",
     "TautologicalAssertionRule",
     "VacuousExistenceRule",
     "get_builtin_rules",
