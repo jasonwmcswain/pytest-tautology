@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-_HUNK_HEADER_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+_HUNK_HEADER_RE = re.compile(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
 class GitDiffError(RuntimeError):
@@ -36,13 +36,40 @@ def parse_unified_diff_lines(diff_text: str) -> dict[str, set[int]]:
     """Parse unified diff output (`-U0`) into `{relative_path: modified_line_numbers}`."""
     changed: dict[str, set[int]] = {}
     current_file: str | None = None
+    in_header = True
+    remaining_old = 0
+    remaining_new = 0
 
     for line in diff_text.splitlines():
         if line.startswith("diff --git "):
             current_file = None
+            in_header = True
+            remaining_old = 0
+            remaining_new = 0
             continue
 
-        if line.startswith("+++ "):
+        if remaining_old > 0 or remaining_new > 0:
+            if line.startswith("+"):
+                remaining_new = max(0, remaining_new - 1)
+                continue
+            if line.startswith("-"):
+                remaining_old = max(0, remaining_old - 1)
+                continue
+            if line.startswith(" "):
+                remaining_old = max(0, remaining_old - 1)
+                remaining_new = max(0, remaining_new - 1)
+                continue
+            if line.startswith("\\"):
+                continue
+            remaining_old = 0
+            remaining_new = 0
+
+        if line.startswith("--- "):
+            in_header = True
+            continue
+
+        if in_header and line.startswith("+++ "):
+            in_header = False
             raw_path = line[4:].split("\t", 1)[0].strip()
             if raw_path == "/dev/null":
                 current_file = None
@@ -58,11 +85,14 @@ def parse_unified_diff_lines(diff_text: str) -> dict[str, set[int]]:
 
         match = _HUNK_HEADER_RE.match(line)
         if match is not None:
-            start = int(match.group(1))
-            count_str = match.group(2)
-            count = 1 if count_str is None else int(count_str)
-            if count > 0:
-                changed[current_file].update(range(start, start + count))
+            in_header = False
+            old_count_str = match.group(1)
+            new_start = int(match.group(2))
+            new_count_str = match.group(3)
+            remaining_old = 1 if old_count_str is None else int(old_count_str)
+            remaining_new = 1 if new_count_str is None else int(new_count_str)
+            if remaining_new > 0:
+                changed[current_file].update(range(new_start, new_start + remaining_new))
 
     return changed
 
@@ -78,6 +108,8 @@ def _run_git(
         cwd=str(cwd),
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
 
@@ -144,7 +176,20 @@ def resolve_git_diff(cwd: Path, base: str = "origin/main") -> GitDiffScope:
     changed_files: dict[Path, set[int] | None] = {}
 
     diff_base = _resolve_diff_base(git_bin, repo_root, base)
-    common_diff_args = ["-c", "core.quotepath=false", "diff", "-U0", "--no-color", "--no-ext-diff"]
+    common_diff_args = [
+        "-c",
+        "core.quotepath=false",
+        "-c",
+        "diff.mnemonicPrefix=false",
+        "-c",
+        "diff.noprefix=false",
+        "diff",
+        "-U0",
+        "--no-color",
+        "--no-ext-diff",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+    ]
 
     if diff_base is not None:
         diff_proc = _run_git(git_bin, [*common_diff_args, diff_base], repo_root)

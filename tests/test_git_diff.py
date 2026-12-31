@@ -95,6 +95,25 @@ class TestParseUnifiedDiffLines:
         assert "tests/test_removed.py" not in parsed
         assert "/dev/null" not in parsed
 
+    def test_added_lines_starting_with_plus_plus_not_misparsed_as_file_header(self) -> None:
+        diff_text = (
+            "diff --git a/tests/test_plus.py b/tests/test_plus.py\n"
+            "index 1111111..2222222 100644\n"
+            "--- a/tests/test_plus.py\n"
+            "+++ b/tests/test_plus.py\n"
+            "@@ -1,1 +1,3 @@\n"
+            "--- old_divider\n"
+            "+++ new_divider\n"
+            "+x = 1\n"
+            "+++ b/fake/injected.py\n"
+            "@@ -10,0 +12,2 @@\n"
+            "+    y = 2\n"
+            "+    assert y == 2\n"
+        )
+        parsed = parse_unified_diff_lines(diff_text)
+
+        assert parsed == {"tests/test_plus.py": {1, 2, 3, 12, 13}}
+
 
 class TestResolveGitDiffWorktree:
     def test_worktree_committed_staged_unstaged_untracked_and_subdir(self, tmp_path: Path) -> None:
@@ -226,3 +245,32 @@ class TestResolveGitDiffWorktree:
         monkeypatch.setattr("pytest_tautology.git_diff.shutil.which", lambda _: None)
         with pytest.raises(GitDiffError):
             resolve_git_diff(unborn, base="main")
+
+    def test_mnemonic_prefix_and_noprefix_gitconfig_handled(self, tmp_path: Path) -> None:
+        main_repo, worktree = _init_repo_with_worktree(tmp_path)
+        unstaged_file = worktree / "tests" / "test_unstaged.py"
+        unstaged_file.write_text(
+            "def test_unstaged_base():\n    assert True\n",
+            encoding="utf-8",
+        )
+
+        # diff.mnemonicPrefix = true emits `+++ w/...` instead of `+++ b/...` unless overridden.
+        _git(main_repo, "config", "diff.mnemonicPrefix", "true")
+        scope_mnemonic = resolve_git_diff(worktree, base="main")
+        assert scope_mnemonic.changed_files[unstaged_file.resolve()] == {2}
+
+        # diff.noprefix = true omits prefixes completely unless overridden.
+        _git(main_repo, "config", "diff.mnemonicPrefix", "false")
+        _git(main_repo, "config", "diff.noprefix", "true")
+        scope_noprefix = resolve_git_diff(worktree, base="main")
+        assert scope_noprefix.changed_files[unstaged_file.resolve()] == {2}
+
+    def test_non_utf8_diff_content_does_not_raise_unicode_decode_error(
+        self, tmp_path: Path
+    ) -> None:
+        _, worktree = _init_repo_with_worktree(tmp_path)
+        non_utf8_file = worktree / "tests" / "test_unstaged.py"
+        non_utf8_file.write_bytes(b"# latin1: \xe9\xff\ndef test_unstaged_base():\n    assert 1\n")
+
+        scope = resolve_git_diff(worktree, base="main")
+        assert scope.changed_files[non_utf8_file.resolve()] == {1, 3}
