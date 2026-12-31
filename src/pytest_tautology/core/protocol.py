@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, Protocol
 
 if TYPE_CHECKING:
-    from pytest_tautology.core.context import ParsedTestContext  # ty: ignore[import-not-found]
+    from pytest_tautology.core.context import ParsedTestContext
 
 Severity = Literal["error", "warning", "info"]
 FailOnLevel = Literal["error", "warning", "info", "none"]
