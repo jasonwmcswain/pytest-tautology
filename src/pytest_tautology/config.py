@@ -245,39 +245,124 @@ def _bracket_balance(text: str) -> int:
     return depth
 
 
+def _scan_non_target_line(
+    line: str,
+    multiline_delim: str | None,
+    open_brackets: int,
+) -> tuple[str | None, int]:
+    """Update multiline-string and square-bracket state while skipping non-target TOML lines."""
+    idx = 0
+    length = len(line)
+    in_double = False
+    in_single = False
+    escaped = False
+
+    while idx < length:
+        if multiline_delim is not None:
+            if multiline_delim == '"""':
+                if escaped:
+                    escaped = False
+                    idx += 1
+                    continue
+                if line[idx] == "\\":
+                    escaped = True
+                    idx += 1
+                    continue
+            if line.startswith(multiline_delim, idx):
+                multiline_delim = None
+                idx += 3
+                continue
+            idx += 1
+            continue
+
+        ch = line[idx]
+        if in_double:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_double = False
+            idx += 1
+            continue
+
+        if in_single:
+            if ch == "'":
+                in_single = False
+            idx += 1
+            continue
+
+        if ch == "#":
+            break
+        if line.startswith('"""', idx):
+            multiline_delim = '"""'
+            idx += 3
+            continue
+        if line.startswith("'''", idx):
+            multiline_delim = "'''"
+            idx += 3
+            continue
+        if ch == '"':
+            in_double = True
+        elif ch == "'":
+            in_single = True
+        elif ch == "[":
+            open_brackets += 1
+        elif ch == "]":
+            open_brackets = max(0, open_brackets - 1)
+        idx += 1
+
+    return multiline_delim, open_brackets
+
+
 def _parse_minimal_toml(text: str) -> dict[str, Any]:
     """Minimal stdlib-only fallback TOML parser supporting `[tool.pytest-tautology]`."""
     root: dict[str, Any] = {}
-    current_table: dict[str, Any] = root
+    target_path = ("tool", "pytest-tautology")
+    current_path: tuple[str, ...] = ()
+    target_table: dict[str, Any] | None = None
+    multiline_delim: str | None = None
+    open_brackets = 0
     lines = text.splitlines()
     idx = 0
     total = len(lines)
 
     while idx < total:
-        cleaned = _strip_toml_comment(lines[idx]).strip()
+        raw_line = lines[idx]
         idx += 1
+
+        if multiline_delim is not None:
+            multiline_delim, open_brackets = _scan_non_target_line(
+                raw_line, multiline_delim, open_brackets
+            )
+            continue
+
+        cleaned = _strip_toml_comment(raw_line).strip()
         if not cleaned:
             continue
 
-        if cleaned.startswith("[[") and cleaned.endswith("]]"):
-            # Array-of-tables are outside our config scope; isolate into a throwaway dict.
-            current_table = {}
+        if open_brackets == 0:
+            if cleaned.startswith("[[") and cleaned.endswith("]]"):
+                current_path = ()
+                continue
+
+            if cleaned.startswith("[") and cleaned.endswith("]"):
+                header = cleaned[1:-1].strip()
+                current_path = tuple(
+                    part.strip().strip('"').strip("'") for part in header.split(".")
+                )
+                if current_path == target_path and target_table is None:
+                    tool_dict = root.setdefault("tool", {})
+                    target_table = tool_dict.setdefault("pytest-tautology", {})
+                continue
+
+        if current_path != target_path:
+            multiline_delim, open_brackets = _scan_non_target_line(
+                raw_line, multiline_delim, open_brackets
+            )
             continue
 
-        if cleaned.startswith("[") and cleaned.endswith("]"):
-            header = cleaned[1:-1].strip()
-            parts = [part.strip().strip('"').strip("'") for part in header.split(".")]
-            target: dict[str, Any] = root
-            for part in parts:
-                existing = target.get(part)
-                if not isinstance(existing, dict):
-                    existing = {}
-                    target[part] = existing
-                target = existing
-            current_table = target
-            continue
-
-        if "=" not in cleaned:
+        if "=" not in cleaned or target_table is None:
             continue
 
         key_raw, val_raw = cleaned.split("=", 1)
@@ -290,7 +375,7 @@ def _parse_minimal_toml(text: str) -> dict[str, Any]:
             if next_cleaned:
                 val_text = f"{val_text} {next_cleaned}"
 
-        current_table[key] = _parse_toml_value(val_text)
+        target_table[key] = _parse_toml_value(val_text)
 
     return root
 

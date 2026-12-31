@@ -204,6 +204,52 @@ def test_minimal_toml_fallback_parser() -> None:
         _parse_minimal_toml("[tool.pytest-tautology]\nfail_on = not_a_value\n")
 
 
+def test_minimal_toml_handles_pep621_and_multiline_strings() -> None:
+    pep621_text = (
+        "[build-system]\n"
+        'requires = ["hatchling"]\n'
+        'build-backend = "hatchling.build"\n'
+        "\n"
+        "[project]\n"
+        'name = "demo-pkg"\n'
+        'version = "1.0.1"\n'
+        'license = { text = "Apache-2.0" }\n'
+        "authors = [\n"
+        '    { name = "Jason", email = "jason@example.com" },\n'
+        "]\n"
+        "threshold = 3.14\n"
+        'inline_tricky = "escaped \\" quote and not \'\'\' multiline" # comment with """\n'
+        'single_tricky = \'not """ multiline\'\n'
+        'notes = """\n'
+        'contains escaped \\"\\"\\" triple quotes\n'
+        "[tool.pytest-tautology]\n"
+        'fail_on = "none"\n'
+        '"""\n'
+        "literal_notes = '''\n"
+        "[tool.pytest-tautology]\n"
+        'fail_on = "info"\n'
+        "'''\n"
+        "matrix = [\n"
+        '    ["a", "b"]\n'
+        "]\n"
+        "\n"
+        "[tool.pytest-tautology]\n"
+        'fail_on = "warning"\n'
+        "max_mocks = 5\n"
+        'select = ["TAU001", "TAU004"]\n'
+    )
+    parsed = _parse_minimal_toml(pep621_text)
+    section = parsed["tool"]["pytest-tautology"]
+    assert section["fail_on"] == "warning"
+    assert section["max_mocks"] == 5
+    assert section["select"] == ["TAU001", "TAU004"]
+
+    # Also verify this repository's own pyproject.toml parses cleanly without crashing.
+    repo_pyproject = Path(__file__).resolve().parents[1] / "pyproject.toml"
+    repo_parsed = _parse_minimal_toml(repo_pyproject.read_text(encoding="utf-8"))
+    assert "pytest-tautology" not in repo_parsed.get("tool", {})
+
+
 def test_load_toml_file_python310_fallback_paths(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
