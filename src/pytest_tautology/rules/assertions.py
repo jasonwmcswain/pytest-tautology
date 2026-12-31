@@ -272,6 +272,7 @@ def _compare_pair_tautology_reason(
     """Return an explanation if a single `(left, op, right)` comparison is tautological."""
     if (
         isinstance(op, (ast.Eq, ast.Is, ast.LtE, ast.GtE))
+        and type(left) is type(right)
         and not _contains_call_or_effect(left)
         and ast.dump(left) == ast.dump(right)
     ):
@@ -523,33 +524,32 @@ class VacuousExistenceRule:
 
     def check(self, ctx: ParsedTestContext) -> list[Finding]:
         """Flag tests where every assertion is purely vacuous and no other checks exist."""
+        if not ctx.assertions:
+            return []
         if ctx.has_marker("smoke"):
             return []
-        if not ctx.assertions:
+        if not all(_is_vacuous_assert_expr(assert_node.test) for assert_node in ctx.assertions):
             return []
         if _has_non_assert_verification(ctx):
             return []
 
-        if all(_is_vacuous_assert_expr(assert_node.test) for assert_node in ctx.assertions):
-            return [
-                Finding(
-                    rule_id=self.rule_id,
-                    severity=self.default_severity,
-                    file_path=ctx.file_path,
-                    line=ctx.assertions[0].lineno,
-                    test_name=ctx.qualname,
-                    message=(
-                        f"Test '{ctx.qualname}' only performs vacuous existence, type, or "
-                        "truthiness checks without verifying concrete values or behavior."
-                    ),
-                    remediation_hint=(
-                        "Assert specific return values, attributes, or state transitions "
-                        "(or decorate intentional smoke tests with `@pytest.mark.smoke`)."
-                    ),
-                )
-            ]
-
-        return []
+        return [
+            Finding(
+                rule_id=self.rule_id,
+                severity=self.default_severity,
+                file_path=ctx.file_path,
+                line=ctx.assertions[0].lineno,
+                test_name=ctx.qualname,
+                message=(
+                    f"Test '{ctx.qualname}' only performs vacuous existence, type, or "
+                    "truthiness checks without verifying concrete values or behavior."
+                ),
+                remediation_hint=(
+                    "Assert specific return values, attributes, or state transitions "
+                    "(or decorate intentional smoke tests with `@pytest.mark.smoke`)."
+                ),
+            )
+        ]
 
 
 class BroadExceptionRule:
@@ -560,6 +560,11 @@ class BroadExceptionRule:
 
     def check(self, ctx: ParsedTestContext) -> list[Finding]:
         """Flag swallowed `except` blocks and uninspected `pytest.raises(Exception)` calls."""
+        if "pytest.raises" not in ctx.imports.values() and ctx.end_line <= len(ctx.source_lines):
+            body_lines = ctx.source_lines[ctx.node.lineno - 1 : ctx.end_line]
+            if not any("except" in line or "raises" in line for line in body_lines):
+                return []
+
         name_events: list[ast.Name] = []
         event_index_by_id: dict[int, int] = {}
         handlers: list[ast.ExceptHandler] = []

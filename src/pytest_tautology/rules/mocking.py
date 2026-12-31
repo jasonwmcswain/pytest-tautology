@@ -414,14 +414,26 @@ def _count_condition_boolops(expr: ast.expr) -> int:
     return extra
 
 
+_LEAF_AST_NODES = (
+    ast.Name,
+    ast.Constant,
+    ast.expr_context,
+    ast.operator,
+    ast.unaryop,
+    ast.cmpop,
+    ast.boolop,
+)
+
+
 def _compute_cyclomatic_complexity(body: Sequence[ast.stmt]) -> int:
     """Compute test-body McCabe cyclomatic complexity per TAU008 specification."""
     complexity = 1
+    stack: list[ast.AST] = list(body)
 
-    def _walk(node: ast.AST) -> None:
-        nonlocal complexity
-        if isinstance(node, _COMPREHENSION_NODES):
-            return
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (_LEAF_AST_NODES, _COMPREHENSION_NODES)):
+            continue
 
         if isinstance(node, ast.If):
             complexity += 1 + _count_condition_boolops(node.test)
@@ -440,11 +452,16 @@ def _compute_cyclomatic_complexity(body: Sequence[ast.stmt]) -> int:
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             complexity += 1
 
-        for child in ast.iter_child_nodes(node):
-            _walk(child)
+        for field_name in node._fields:
+            value = getattr(node, field_name, None)
+            if isinstance(value, ast.AST):
+                if not isinstance(value, _LEAF_AST_NODES):
+                    stack.append(value)
+            elif isinstance(value, list):
+                for item in value:
+                    if isinstance(item, ast.AST) and not isinstance(item, _LEAF_AST_NODES):
+                        stack.append(item)
 
-    for stmt in body:
-        _walk(stmt)
     return complexity
 
 
@@ -456,6 +473,17 @@ class MockEchoRule:
 
     def check(self, ctx: ParsedTestContext) -> list[Finding]:
         """Track mock/patch return values in execution order and flag direct echo assertions."""
+        if not ctx.assertions:
+            return []
+        if not ctx.patch_calls and ctx.end_line <= len(ctx.source_lines):
+            has_mock_import = any(
+                val.rsplit(".", 1)[-1] in _MOCK_CONSTRUCTOR_NAMES for val in ctx.imports.values()
+            )
+            if not has_mock_import:
+                body_lines = ctx.source_lines[ctx.node.lineno - 1 : ctx.end_line]
+                if not any("Mock" in line for line in body_lines):
+                    return []
+
         state = _MockEchoState()
         body_patches_by_id: dict[int, PatchSite] = {}
 
@@ -668,6 +696,20 @@ class MirroredLogicRule:
 
     def check(self, ctx: ParsedTestContext) -> list[Finding]:
         """Flag tests whose body McCabe cyclomatic complexity exceeds 4."""
+        if ctx.node.body and ctx.end_line <= len(ctx.source_lines):
+            first_body_line = ctx.node.body[0].lineno
+            body_lines = ctx.source_lines[first_body_line - 1 : ctx.end_line]
+            if not any(
+                "if" in line
+                or "for" in line
+                or "while" in line
+                or "except" in line
+                or "case" in line
+                or "def" in line
+                for line in body_lines
+            ):
+                return []
+
         complexity = _compute_cyclomatic_complexity(ctx.node.body)
         if complexity <= _MAX_TEST_COMPLEXITY:
             return []

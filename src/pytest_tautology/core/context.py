@@ -51,6 +51,16 @@ _MOCK_CONSTRUCTOR_NAMES: frozenset[str] = frozenset(
     }
 )
 
+_LEAF_AST_NODES = (
+    ast.Name,
+    ast.Constant,
+    ast.expr_context,
+    ast.operator,
+    ast.unaryop,
+    ast.cmpop,
+    ast.boolop,
+)
+
 
 @dataclass(frozen=True, slots=True)
 class PatchSite:
@@ -528,13 +538,73 @@ def _collect_body_assertions_and_patches(
                         _build_patch_site(node, "monkeypatch", mp_variant, None, imports)
                     )
 
-        for child in ast.iter_child_nodes(node):
-            _visit(child)
+        for field in node._fields:
+            value = getattr(node, field, None)
+            if isinstance(value, ast.AST):
+                if not isinstance(value, _LEAF_AST_NODES):
+                    _visit(value)
+            elif isinstance(value, list):
+                for item in value:
+                    if isinstance(item, ast.AST) and not isinstance(item, _LEAF_AST_NODES):
+                        _visit(item)
 
     for stmt in body:
         _visit(stmt)
 
     return assertions, patches
+
+
+def _collect_body_assertions_only(body: Sequence[ast.stmt]) -> list[ast.Assert]:
+    """Collect direct test-body `ast.Assert` statements in DFS order without expressions."""
+    assertions: list[ast.Assert] = []
+    try_star_cls: type[ast.AST] | None = getattr(ast, "TryStar", None)
+
+    def _walk(stmts: Sequence[ast.stmt]) -> None:
+        for stmt in stmts:
+            if isinstance(stmt, ast.Assert):
+                assertions.append(stmt)
+            elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue
+            elif isinstance(stmt, (ast.If, ast.For, ast.AsyncFor, ast.While)):
+                _walk(stmt.body)
+                if stmt.orelse:
+                    _walk(stmt.orelse)
+            elif isinstance(stmt, (ast.With, ast.AsyncWith)):
+                _walk(stmt.body)
+            elif isinstance(stmt, ast.Try):
+                _walk(stmt.body)
+                for handler in stmt.handlers:
+                    _walk(handler.body)
+                if stmt.orelse:
+                    _walk(stmt.orelse)
+                if stmt.finalbody:
+                    _walk(stmt.finalbody)
+            elif try_star_cls is not None and isinstance(stmt, try_star_cls):
+                _walk(getattr(stmt, "body", ()))
+                for handler in getattr(stmt, "handlers", ()):
+                    _walk(handler.body)
+                orelse = getattr(stmt, "orelse", ())
+                if orelse:
+                    _walk(orelse)
+                finalbody = getattr(stmt, "finalbody", ())
+                if finalbody:
+                    _walk(finalbody)
+            elif isinstance(stmt, ast.Match):
+                for case in stmt.cases:
+                    _walk(case.body)
+
+    _walk(body)
+    return assertions
+
+
+def _source_may_have_patches(source: str, imports: dict[str, str]) -> bool:
+    """Return True if the module source or imports could possibly contain patch/mock calls."""
+    if "patch" in source or "mocker" in source or "monkeypatch" in source:
+        return True
+    return any(
+        val in _PATCH_TARGETS or val.endswith(".patch") or ".patch." in val
+        for val in imports.values()
+    )
 
 
 def _build_test_context(
@@ -546,6 +616,7 @@ def _build_test_context(
     class_decorators: Sequence[ast.expr],
     imports: dict[str, str],
     config: TautologyConfig,
+    may_have_patches: bool = True,
 ) -> ParsedTestContext:
     """Construct a `ParsedTestContext` for a single discovered test function/method."""
     positional_params = [
@@ -558,8 +629,13 @@ def _build_test_context(
     start_line = min((fn.lineno, *(d.lineno for d in fn.decorator_list)))
     end_line = fn.end_lineno if fn.end_lineno is not None else fn.lineno
 
-    decorator_patches = _extract_decorator_patches(fn, positional_params, imports)
-    assertions, body_patches = _collect_body_assertions_and_patches(fn.body, imports)
+    if may_have_patches:
+        decorator_patches = _extract_decorator_patches(fn, positional_params, imports)
+        assertions, body_patches = _collect_body_assertions_and_patches(fn.body, imports)
+        patch_calls = tuple((*decorator_patches, *body_patches))
+    else:
+        assertions = _collect_body_assertions_only(fn.body)
+        patch_calls = ()
 
     return ParsedTestContext(
         file_path=file_path,
@@ -571,7 +647,7 @@ def _build_test_context(
         fixture_args=fixture_args,
         imports=imports,
         assertions=tuple(assertions),
-        patch_calls=tuple((*decorator_patches, *body_patches)),
+        patch_calls=patch_calls,
         config=config,
         start_line=start_line,
         end_line=end_line,
@@ -588,6 +664,7 @@ def _extract_class_tests(
     imports: dict[str, str],
     config: TautologyConfig,
     out: list[ParsedTestContext],
+    may_have_patches: bool = True,
 ) -> None:
     """Extract `test_*` methods (and nested `Test*` classes) from a `Test*` class."""
     cls_qual = f"{prefix}.{cls.name}" if prefix else cls.name
@@ -606,6 +683,7 @@ def _extract_class_tests(
                     class_decorators=cls_decorators,
                     imports=imports,
                     config=config,
+                    may_have_patches=may_have_patches,
                 )
             )
         elif isinstance(stmt, ast.ClassDef) and stmt.name.startswith("Test"):
@@ -618,6 +696,7 @@ def _extract_class_tests(
                 imports=imports,
                 config=config,
                 out=out,
+                may_have_patches=may_have_patches,
             )
 
 
@@ -641,6 +720,7 @@ def extract_test_contexts(
 
     source_lines = tuple(source.splitlines())
     imports = _extract_module_imports(module)
+    may_have_patches = _source_may_have_patches(source, imports)
     contexts: list[ParsedTestContext] = []
 
     for stmt in module.body:
@@ -656,6 +736,7 @@ def extract_test_contexts(
                     class_decorators=(),
                     imports=imports,
                     config=config,
+                    may_have_patches=may_have_patches,
                 )
             )
         elif isinstance(stmt, ast.ClassDef) and stmt.name.startswith("Test"):
@@ -668,6 +749,7 @@ def extract_test_contexts(
                 imports=imports,
                 config=config,
                 out=contexts,
+                may_have_patches=may_have_patches,
             )
 
     return contexts

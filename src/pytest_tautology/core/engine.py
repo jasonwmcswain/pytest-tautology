@@ -73,8 +73,11 @@ def parse_inline_suppressions(source_lines: Sequence[str]) -> dict[int, set[str]
     if not source_lines:
         return {}
 
-    suppressions: dict[int, set[str]] = {}
     source_text = "\n".join(source_lines)
+    if "tautology" not in source_text.lower():
+        return {}
+
+    suppressions: dict[int, set[str]] = {}
 
     try:
         tokens = tokenize.generate_tokens(io.StringIO(source_text).readline)
