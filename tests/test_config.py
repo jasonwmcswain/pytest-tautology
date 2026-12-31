@@ -294,6 +294,10 @@ def test_invalid_config_values_raise(tmp_path: Path) -> None:
         load_config(start_dir=tmp_path, overrides={"diff": "yes"})
     with pytest.raises(ValueError, match="base"):
         load_config(start_dir=tmp_path, overrides={"base": "   "})
+    with pytest.raises(ValueError, match="base"):
+        load_config(start_dir=tmp_path, overrides={"base": "--output=/tmp/pwned"})
+    with pytest.raises(ValueError, match="base"):
+        load_config(start_dir=tmp_path, overrides={"base": " -main"})
     with pytest.raises(ValueError, match="json_path"):
         load_config(start_dir=tmp_path, overrides={"json_path": 42})
     with pytest.raises(ValueError, match="sarif_path"):

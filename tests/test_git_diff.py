@@ -274,3 +274,27 @@ class TestResolveGitDiffWorktree:
 
         scope = resolve_git_diff(worktree, base="main")
         assert scope.changed_files[non_utf8_file.resolve()] == {1, 3}
+
+    def test_rejects_option_like_or_empty_base_ref(self, tmp_path: Path) -> None:
+        _, worktree = _init_repo_with_worktree(tmp_path)
+
+        with pytest.raises(GitDiffError, match="Invalid git base ref"):
+            resolve_git_diff(worktree, base="--output=/tmp/injected")
+        with pytest.raises(GitDiffError, match="Invalid git base ref"):
+            resolve_git_diff(worktree, base="-n")
+        with pytest.raises(GitDiffError, match="Invalid git base ref"):
+            resolve_git_diff(worktree, base="   ")
+
+    def test_diff_separator_prevents_revision_filename_collision(self, tmp_path: Path) -> None:
+        _, worktree = _init_repo_with_worktree(tmp_path)
+        # Create a file named `HEAD` in repo root; without `--`, `git diff HEAD` fails as ambiguous.
+        (worktree / "HEAD").write_text("not a git ref\n", encoding="utf-8")
+        unstaged_file = worktree / "tests" / "test_unstaged.py"
+        unstaged_file.write_text(
+            "def test_unstaged_base():\n    assert True\n",
+            encoding="utf-8",
+        )
+
+        # `origin/main` does not exist so `_resolve_diff_base` falls back literally to `"HEAD"`.
+        scope = resolve_git_diff(worktree, base="origin/main")
+        assert scope.changed_files[unstaged_file.resolve()] == {2}

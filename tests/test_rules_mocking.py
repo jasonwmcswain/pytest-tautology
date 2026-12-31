@@ -680,6 +680,20 @@ class TestSutSelfMockingRule:
                     assert calculate_tax(100) == 10
             """,
             """
+            from unittest.mock import DEFAULT, patch
+
+            def test_billing():
+                with patch.multiple("app.billing", helper=DEFAULT):
+                    assert billing(100) == 10
+            """,
+            """
+            from unittest.mock import DEFAULT
+
+            def test_billing(mocker):
+                mocker.patch.multiple("app.billing", helper=DEFAULT)
+                assert billing(100) == 10
+            """,
+            """
             from unittest.mock import patch
 
             @patch("pkg.something")
@@ -725,6 +739,8 @@ class TestMirroredLogicRule:
                         return amount * 0.05
                     elif region == "EU":
                         return amount * 0.2
+                    elif region == "UK":
+                        return amount * 0.15
                     return 0
 
                 assert calc_tax(150, "US") == expected_tax(150, "US")
@@ -758,6 +774,27 @@ class TestMirroredLogicRule:
                 else:
                     res = 2
                 assert compute() == res
+            """,
+            """
+            def test_match_with_guarded_wildcard_counts_as_branch(val, flag):
+                match val:
+                    case 1:
+                        out = "one"
+                    case 2:
+                        out = "two"
+                    case 3:
+                        out = "three"
+                    case _ if flag:
+                        out = "guarded"
+                assert render(val, flag) == out
+            """,
+            """
+            def test_decorated_first_body_statement_not_skipped(a, b, c, d, e, f):
+                @deco(a if b and c and d and e else f)
+                def stub():
+                    return 1
+
+                assert stub() == 1
             """,
         ],
     )
@@ -846,6 +883,62 @@ class TestMirroredLogicRule:
             def test_boolean_assert_not_control_flow():
                 res = fetch()
                 assert res.ok and res.code == 200 and res.body and res.headers and res.elapsed >= 0
+            """,
+            """
+            def test_branchless_fake_transport_class():
+                class FakeTransport:
+                    def connect(self):
+                        return True
+
+                    def send(self, payload):
+                        return len(payload)
+
+                    async def recv(self):
+                        return b"ok"
+
+                    def close(self):
+                        return None
+
+                transport = FakeTransport()
+                assert transport.send(b"hi") == 2
+            """,
+            """
+            def test_four_straight_line_click_command_stubs():
+                @click.command()
+                def cmd_init():
+                    return "init"
+
+                @click.command()
+                def cmd_build():
+                    return "build"
+
+                @click.command()
+                def cmd_test():
+                    return "test"
+
+                @click.command()
+                def cmd_deploy():
+                    return "deploy"
+
+                assert [cmd_init(), cmd_build(), cmd_test(), cmd_deploy()] == [
+                    "init",
+                    "build",
+                    "test",
+                    "deploy",
+                ]
+            """,
+            """
+            def test_match_with_unguarded_wildcard_does_not_increment_complexity(val):
+                match val:
+                    case 1:
+                        out = "one"
+                    case 2:
+                        out = "two"
+                    case 3:
+                        out = "three"
+                    case _:
+                        out = "other"
+                assert render(val) == out
             """,
         ],
     )

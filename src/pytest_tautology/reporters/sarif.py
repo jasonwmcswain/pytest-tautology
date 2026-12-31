@@ -22,8 +22,17 @@ _SARIF_LEVEL_MAP: dict[Severity, str] = {
 }
 
 
-def _normalize_sarif_uri(file_path: str) -> str:
-    """Normalize a file path to forward slashes for SARIF artifact URIs."""
+def _normalize_sarif_uri(file_path: str, base_dir: Path | None = None) -> str:
+    """Normalize a file path to a forward-slash SARIF URI, relativizing inside `base_dir`."""
+    if base_dir is not None:
+        candidate = Path(file_path)
+        if candidate.is_absolute():
+            try:
+                rel = candidate.resolve().relative_to(base_dir.resolve())
+            except ValueError:
+                pass
+            else:
+                return rel.as_posix().lstrip("/")
     return file_path.replace("\\", "/")
 
 
@@ -63,7 +72,10 @@ def _build_rule_descriptors(result: AuditResult) -> list[dict[str, object]]:
     return rules
 
 
-def build_sarif_payload(result: AuditResult) -> dict[str, object]:
+def build_sarif_payload(
+    result: AuditResult,
+    base_dir: Path | None = None,
+) -> dict[str, object]:
     """Build a SARIF 2.1.0 payload from an `AuditResult`."""
     sarif_results: list[dict[str, object]] = [
         {
@@ -74,7 +86,7 @@ def build_sarif_payload(result: AuditResult) -> dict[str, object]:
                 {
                     "physicalLocation": {
                         "artifactLocation": {
-                            "uri": _normalize_sarif_uri(finding.file_path),
+                            "uri": _normalize_sarif_uri(finding.file_path, base_dir=base_dir),
                         },
                         "region": {
                             "startLine": max(1, finding.line),
@@ -109,11 +121,15 @@ def build_sarif_payload(result: AuditResult) -> dict[str, object]:
     }
 
 
-def write_sarif(result: AuditResult, output_path: str | Path) -> Path:
+def write_sarif(
+    result: AuditResult,
+    output_path: str | Path,
+    base_dir: Path | None = None,
+) -> Path:
     """Serialize an `AuditResult` to UTF-8 SARIF 2.1.0 JSON, creating parent directories."""
     path = Path(output_path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    payload = build_sarif_payload(result)
+    payload = build_sarif_payload(result, base_dir=base_dir)
     serialized = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
     path.write_text(serialized, encoding="utf-8")
     return path

@@ -395,7 +395,7 @@ def _load_toml_file(path: Path) -> dict[str, Any]:
     return cast(dict[str, Any], tomli.loads(text))
 
 
-def _find_pyproject(start_dir: Path | None = None) -> Path | None:
+def find_pyproject(start_dir: Path | None = None) -> Path | None:
     """Walk upward from start_dir (or cwd) to locate the nearest pyproject.toml."""
     base = (start_dir if start_dir is not None else Path.cwd()).resolve()
     directory = base.parent if base.is_file() else base
@@ -405,6 +405,9 @@ def _find_pyproject(start_dir: Path | None = None) -> Path | None:
         if pyproject.is_file():
             return pyproject
     return None
+
+
+_find_pyproject = find_pyproject
 
 
 def _coerce_str_tuple(raw: object, field_name: str) -> tuple[str, ...]:
@@ -436,7 +439,7 @@ def load_config(
     overrides: Mapping[str, object] | None = None,
 ) -> TautologyConfig:
     """Load TautologyConfig from pyproject.toml and apply any non-None CLI overrides."""
-    resolved_path = pyproject_path if pyproject_path is not None else _find_pyproject(start_dir)
+    resolved_path = pyproject_path if pyproject_path is not None else find_pyproject(start_dir)
 
     merged: dict[str, object] = {}
     if resolved_path is not None:
@@ -485,6 +488,8 @@ def load_config(
     raw_base = merged.get("base", "origin/main")
     if not isinstance(raw_base, str) or not raw_base.strip():
         raise ValueError(f"Invalid base value {raw_base!r}. Must be a non-empty string")
+    if raw_base.strip().startswith("-"):
+        raise ValueError(f"Invalid base value {raw_base!r}. Git base ref must not start with '-'")
 
     json_path = _coerce_optional_path_str(merged.get("json_path"), "json_path")
     sarif_path = _coerce_optional_path_str(merged.get("sarif_path"), "sarif_path")
@@ -506,6 +511,7 @@ def load_config(
 __all__ = [
     "KNOWN_RULE_IDS",
     "TautologyConfig",
+    "find_pyproject",
     "load_config",
     "parse_rule_list",
 ]

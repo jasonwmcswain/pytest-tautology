@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from pytest_tautology import __version__
-from pytest_tautology.config import load_config
+from pytest_tautology.config import find_pyproject, load_config
 from pytest_tautology.core.engine import TautologyEngine
 from pytest_tautology.git_diff import GitDiffError, resolve_git_diff
 from pytest_tautology.reporters import (
@@ -182,8 +182,10 @@ def _run_check(args: argparse.Namespace) -> int:
         if value is not None:
             overrides[config_key] = value
 
+    discovered_config_path = config_path if config_path is not None else find_pyproject(start_dir)
+
     cfg = load_config(
-        pyproject_path=config_path,
+        pyproject_path=discovered_config_path,
         start_dir=start_dir,
         overrides=overrides,
     )
@@ -200,6 +202,8 @@ def _run_check(args: argparse.Namespace) -> int:
             root = scope.repo_root
     else:
         target_roots = explicit_paths if explicit_paths else [Path.cwd()]
+        if root is None and discovered_config_path is not None:
+            root = discovered_config_path.parent.resolve()
 
     files = discover_test_files(target_roots)
 
@@ -211,7 +215,7 @@ def _run_check(args: argparse.Namespace) -> int:
     if cfg.json_path is not None:
         write_agent_json(result, cfg.json_path)
     if cfg.sarif_path is not None:
-        write_sarif(result, cfg.sarif_path)
+        write_sarif(result, cfg.sarif_path, base_dir=root or Path.cwd())
 
     return 1 if engine.should_fail(result.findings) else 0
 

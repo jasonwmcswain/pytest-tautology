@@ -331,3 +331,72 @@ def test_write_sarif_creates_parents_and_writes_utf8(tmp_path: Path) -> None:
     assert target.is_file()
     parsed = json.loads(target.read_text(encoding="utf-8"))
     assert parsed == build_sarif_payload(_sample_result())
+
+
+def test_sarif_relativizes_absolute_paths_against_base_dir(tmp_path: Path) -> None:
+    repo_root = tmp_path / "repo"
+    inside_file = repo_root / "tests" / "unit" / "test_inside.py"
+    inside_file.parent.mkdir(parents=True)
+    inside_file.write_text("def test_x():\n    assert True\n", encoding="utf-8")
+
+    outside_file = tmp_path / "other" / "test_outside.py"
+    outside_file.parent.mkdir(parents=True)
+    outside_file.write_text("def test_y():\n    assert True\n", encoding="utf-8")
+
+    result = AuditResult(
+        files_scanned=3,
+        tests_scanned=3,
+        findings=(
+            Finding(
+                rule_id="TAU002",
+                severity="error",
+                file_path=str(inside_file),
+                line=2,
+                test_name="test_x",
+                message="Inside finding.",
+                remediation_hint="Fix x.",
+            ),
+            Finding(
+                rule_id="TAU002",
+                severity="error",
+                file_path=str(outside_file),
+                line=2,
+                test_name="test_y",
+                message="Outside finding.",
+                remediation_hint="Fix y.",
+            ),
+            Finding(
+                rule_id="TAU002",
+                severity="error",
+                file_path="tests/test_rel.py",
+                line=5,
+                test_name="test_rel",
+                message="Relative finding.",
+                remediation_hint="Fix rel.",
+            ),
+        ),
+        integrity_score=60,
+        file_scores={
+            str(inside_file): 60,
+            str(outside_file): 60,
+            "tests/test_rel.py": 60,
+        },
+    )
+
+    payload: dict[str, Any] = build_sarif_payload(result, base_dir=repo_root)
+    uris = [
+        entry["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
+        for entry in payload["runs"][0]["results"]
+    ]
+
+    assert uris == [
+        "tests/unit/test_inside.py",
+        str(outside_file).replace("\\", "/"),
+        "tests/test_rel.py",
+    ]
+    assert not uris[0].startswith("/")
+
+    sarif_file = tmp_path / "out" / "rel.sarif"
+    write_sarif(result, sarif_file, base_dir=repo_root)
+    written_payload = json.loads(sarif_file.read_text(encoding="utf-8"))
+    assert written_payload == payload

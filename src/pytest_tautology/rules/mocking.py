@@ -25,6 +25,10 @@ _NON_SUT_PATCH_CALLS: frozenset[str] = frozenset(
         "mock.patch.dict",
         "unittest.mock.patch.dict",
         "mocker.patch.dict",
+        "patch.multiple",
+        "mock.patch.multiple",
+        "unittest.mock.patch.multiple",
+        "mocker.patch.multiple",
         "mocker.spy",
         "monkeypatch.setitem",
         "monkeypatch.delattr",
@@ -424,6 +428,8 @@ _LEAF_AST_NODES = (
     ast.boolop,
 )
 
+_SKIP_COMPLEXITY_NODES = _LEAF_AST_NODES + _COMPREHENSION_NODES
+
 
 def _compute_cyclomatic_complexity(body: Sequence[ast.stmt]) -> int:
     """Compute test-body McCabe cyclomatic complexity per TAU008 specification."""
@@ -432,7 +438,7 @@ def _compute_cyclomatic_complexity(body: Sequence[ast.stmt]) -> int:
 
     while stack:
         node = stack.pop()
-        if isinstance(node, (_LEAF_AST_NODES, _COMPREHENSION_NODES)):
+        if isinstance(node, _SKIP_COMPLEXITY_NODES):
             continue
 
         if isinstance(node, ast.If):
@@ -446,20 +452,24 @@ def _compute_cyclomatic_complexity(body: Sequence[ast.stmt]) -> int:
         elif isinstance(node, ast.IfExp):
             complexity += 1 + _count_condition_boolops(node.test)
         elif isinstance(node, ast.match_case):
-            complexity += 1
+            is_irrefutable_wildcard = (
+                isinstance(node.pattern, ast.MatchAs)
+                and node.pattern.pattern is None
+                and node.guard is None
+            )
+            if not is_irrefutable_wildcard:
+                complexity += 1
             if node.guard is not None:
                 complexity += _count_condition_boolops(node.guard)
-        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            complexity += 1
 
         for field_name in node._fields:
             value = getattr(node, field_name, None)
             if isinstance(value, ast.AST):
-                if not isinstance(value, _LEAF_AST_NODES):
+                if not isinstance(value, _SKIP_COMPLEXITY_NODES):
                     stack.append(value)
             elif isinstance(value, list):
                 for item in value:
-                    if isinstance(item, ast.AST) and not isinstance(item, _LEAF_AST_NODES):
+                    if isinstance(item, ast.AST) and not isinstance(item, _SKIP_COMPLEXITY_NODES):
                         stack.append(item)
 
     return complexity
@@ -693,7 +703,10 @@ class MirroredLogicRule:
     def check(self, ctx: ParsedTestContext) -> list[Finding]:
         """Flag tests whose body McCabe cyclomatic complexity exceeds 4."""
         if ctx.node.body and ctx.end_line <= len(ctx.source_lines):
-            first_body_line = ctx.node.body[0].lineno
+            first_stmt = ctx.node.body[0]
+            first_body_line = min(
+                (first_stmt.lineno, *(d.lineno for d in getattr(first_stmt, "decorator_list", ())))
+            )
             body_lines = ctx.source_lines[first_body_line - 1 : ctx.end_line]
             if not any(
                 "if" in line
@@ -701,7 +714,6 @@ class MirroredLogicRule:
                 or "while" in line
                 or "except" in line
                 or "case" in line
-                or "def" in line
                 for line in body_lines
             ):
                 return []

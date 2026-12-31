@@ -281,7 +281,11 @@ def test_json_and_sarif_report_flags(pytester: pytest.Pytester) -> None:
 
     sarif_payload = json.loads(sarif_file.read_text(encoding="utf-8"))
     assert sarif_payload["version"] == "2.1.0"
-    assert sarif_payload["runs"][0]["results"][0]["ruleId"] == "TAU002"
+    sarif_result = sarif_payload["runs"][0]["results"][0]
+    assert sarif_result["ruleId"] == "TAU002"
+    uri = sarif_result["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
+    assert uri == "test_reports.py"
+    assert not uri.startswith("/")
 
 
 def test_tautology_diff_in_git_worktree(
@@ -354,3 +358,101 @@ def test_invalid_config_and_git_diff_errors_raise_usage_error(
     not_a_git_repo = pytester.runpytest("--tautology-only", "--tautology-diff")
     assert not_a_git_repo.ret == pytest.ExitCode.USAGE_ERROR
     assert "git diff error" in not_a_git_repo.stderr.str()
+
+
+def test_unique_item_paths_skips_non_python_items(
+    pytester: pytest.Pytester,
+    tmp_path: Path,
+) -> None:
+    from types import SimpleNamespace
+
+    from pytest_tautology.plugin import _unique_item_paths
+
+    py_file = tmp_path / "test_real.py"
+    txt_file = tmp_path / "guide.txt"
+    md_file = tmp_path / "README.md"
+    items: list[object] = [
+        SimpleNamespace(path=txt_file),
+        SimpleNamespace(path=py_file),
+        SimpleNamespace(path=md_file),
+        SimpleNamespace(path=None),
+        SimpleNamespace(path=py_file),
+    ]
+    assert _unique_item_paths(items) == [py_file]  # type: ignore[arg-type]
+
+    # Integration check: doctest .txt file collected alongside a .py test is not counted as scanned.
+    pytester.makepyfile(
+        test_py="""
+        def test_ok():
+            value = 2 + 2
+            assert value == 4
+        """
+    )
+    (pytester.path / "doctest_notes.txt").write_text(">>> 1 + 1\n2\n", encoding="utf-8")
+    json_file = pytester.path / "audit.json"
+
+    result = pytester.runpytest(
+        "--tautology-only",
+        "--doctest-glob=*.txt",
+        f"--tautology-json={json_file}",
+    )
+
+    assert result.ret == pytest.ExitCode.OK
+    payload = json.loads(json_file.read_text(encoding="utf-8"))
+    assert payload["files_scanned"] == 1
+
+
+@pytest.mark.parametrize(
+    ("initial_status", "expected_status"),
+    [
+        (pytest.ExitCode.OK, pytest.ExitCode.TESTS_FAILED),
+        (pytest.ExitCode.NO_TESTS_COLLECTED, pytest.ExitCode.TESTS_FAILED),
+        (pytest.ExitCode.INTERRUPTED, pytest.ExitCode.INTERRUPTED),
+        (pytest.ExitCode.INTERNAL_ERROR, pytest.ExitCode.INTERNAL_ERROR),
+        (pytest.ExitCode.USAGE_ERROR, pytest.ExitCode.USAGE_ERROR),
+    ],
+)
+def test_sessionfinish_preserves_abnormal_exit_codes(
+    tmp_path: Path,
+    initial_status: pytest.ExitCode,
+    expected_status: pytest.ExitCode,
+) -> None:
+    from types import SimpleNamespace
+
+    from pytest_tautology.config import TautologyConfig
+    from pytest_tautology.core.engine import AuditResult, TautologyEngine
+    from pytest_tautology.core.protocol import Finding
+    from pytest_tautology.plugin import _STATE_KEY, _PluginState, pytest_sessionfinish
+
+    cfg = TautologyConfig(fail_on="error")
+    finding = Finding(
+        rule_id="TAU002",
+        severity="error",
+        file_path=str(tmp_path / "test_bad.py"),
+        line=2,
+        test_name="test_bad",
+        message="Tautology.",
+        remediation_hint="Fix it.",
+    )
+    state = _PluginState(
+        config=cfg,
+        engine=TautologyEngine(cfg),
+        only=False,
+        result=AuditResult(
+            files_scanned=1,
+            tests_scanned=1,
+            findings=(finding,),
+            integrity_score=60,
+            file_scores={str(tmp_path / "test_bad.py"): 60},
+        ),
+    )
+    stash = pytest.Stash()
+    stash[_STATE_KEY] = state
+    fake_session = SimpleNamespace(
+        config=SimpleNamespace(stash=stash, rootpath=tmp_path),
+        exitstatus=initial_status,
+    )
+
+    pytest_sessionfinish(fake_session, int(initial_status))  # type: ignore[arg-type]
+
+    assert fake_session.exitstatus == expected_status

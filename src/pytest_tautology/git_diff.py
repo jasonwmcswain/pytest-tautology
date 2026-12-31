@@ -116,6 +116,8 @@ def _run_git(
 
 def _ref_exists(git_bin: str, repo_root: Path, ref: str) -> bool:
     """Return True if `ref` resolves to a valid commit in `repo_root`."""
+    if not ref or ref.startswith("-"):
+        return False
     proc = _run_git(git_bin, ["rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"], repo_root)
     return proc.returncode == 0
 
@@ -159,6 +161,11 @@ def _merge_diff_output(
 
 def resolve_git_diff(cwd: Path, base: str = "origin/main") -> GitDiffScope:
     """Resolve modified line numbers and untracked files relative to `base` (worktree-safe)."""
+    if not base.strip() or base.strip().startswith("-"):
+        raise GitDiffError(
+            f"Invalid git base ref {base!r}: ref must be non-empty and must not start with '-'"
+        )
+
     git_bin = shutil.which("git")
     if git_bin is None:
         raise GitDiffError("git executable not found on PATH")
@@ -192,12 +199,12 @@ def resolve_git_diff(cwd: Path, base: str = "origin/main") -> GitDiffScope:
     ]
 
     if diff_base is not None:
-        diff_proc = _run_git(git_bin, [*common_diff_args, diff_base], repo_root)
+        diff_proc = _run_git(git_bin, [*common_diff_args, diff_base, "--"], repo_root)
         if diff_proc.returncode != 0:
             raise GitDiffError(f"git diff failed: {diff_proc.stderr.strip()}")
         _merge_diff_output(changed_files, repo_root, diff_proc.stdout)
     else:
-        for extra in (["--cached"], []):
+        for extra in (["--cached", "--"], ["--"]):
             diff_proc = _run_git(git_bin, [*common_diff_args, *extra], repo_root)
             if diff_proc.returncode != 0:
                 raise GitDiffError(f"git diff failed: {diff_proc.stderr.strip()}")

@@ -274,3 +274,66 @@ def test_cli_check_diff_and_base_defaults_to_repo_root(
     assert "TAU001" not in captured.out
     assert "test_legacy_no_assert" not in captured.out
     assert "test_helper_in_prod" not in captured.out
+
+
+def test_cli_auto_discovered_pyproject_root_matches_exclude_from_subdir(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    (tmp_path / "pyproject.toml").write_text(
+        '[tool.pytest-tautology]\nexclude = ["tests/legacy/**"]\n',
+        encoding="utf-8",
+    )
+    legacy_dir = tmp_path / "tests" / "legacy"
+    legacy_dir.mkdir(parents=True)
+    (legacy_dir / "test_old.py").write_text(
+        "def test_old_tautology():\n    assert True\n",
+        encoding="utf-8",
+    )
+    active_dir = tmp_path / "tests" / "active"
+    active_dir.mkdir(parents=True)
+    (active_dir / "test_active.py").write_text(
+        "def test_active_tautology():\n    assert True\n",
+        encoding="utf-8",
+    )
+
+    # Running `tautology check .` from inside `tests/legacy` should honor root-relative exclude.
+    monkeypatch.chdir(legacy_dir)
+    rc_legacy = main(["check", "."])
+    out_legacy = capsys.readouterr().out
+    assert rc_legacy == 0
+    assert "TAU002" not in out_legacy
+    assert "0 files" in out_legacy
+
+    # Running `tautology check .` from `tests/active` still audits non-excluded files.
+    monkeypatch.chdir(active_dir)
+    rc_active = main(["check", "."])
+    out_active = capsys.readouterr().out
+    assert rc_active == 1
+    assert "TAU002" in out_active
+
+
+def test_cli_sarif_emits_repository_relative_uri(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    (tmp_path / "pyproject.toml").write_text("[tool.pytest-tautology]\n", encoding="utf-8")
+    tests_dir = tmp_path / "tests" / "unit"
+    tests_dir.mkdir(parents=True)
+    (tests_dir / "test_bad.py").write_text(
+        "def test_always_true():\n    assert True\n",
+        encoding="utf-8",
+    )
+    sarif_path = tmp_path / "reports" / "out.sarif"
+
+    rc = main(["check", str(tests_dir), "--sarif", str(sarif_path)])
+    capsys.readouterr()
+
+    assert rc == 1
+    sarif_data = json.loads(sarif_path.read_text(encoding="utf-8"))
+    uri = sarif_data["runs"][0]["results"][0]["locations"][0]["physicalLocation"][
+        "artifactLocation"
+    ]["uri"]
+    assert uri == "tests/unit/test_bad.py"
+    assert not uri.startswith("/")

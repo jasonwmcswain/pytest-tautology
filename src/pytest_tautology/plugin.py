@@ -64,7 +64,7 @@ def _collect_overrides(config: pytest.Config) -> dict[str, object]:
 
 
 def _unique_item_paths(items: list[pytest.Item]) -> list[Path]:
-    """Return unique file paths from collected pytest items, preserving collection order."""
+    """Return unique `.py` file paths from collected pytest items, preserving collection order."""
     paths: list[Path] = []
     seen: set[Path] = set()
     for item in items:
@@ -72,6 +72,8 @@ def _unique_item_paths(items: list[pytest.Item]) -> list[Path]:
         if item_path is None:
             continue
         path = Path(item_path)
+        if path.suffix != ".py":
+            continue
         resolved = path.resolve()
         if resolved not in seen:
             seen.add(resolved)
@@ -234,10 +236,15 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     if state.config.json_path is not None:
         write_agent_json(state.result, state.config.json_path)
     if state.config.sarif_path is not None:
-        write_sarif(state.result, state.config.sarif_path)
+        write_sarif(
+            state.result,
+            state.config.sarif_path,
+            base_dir=session.config.rootpath,
+        )
 
     if state.engine.should_fail(state.result.findings):
-        session.exitstatus = pytest.ExitCode.TESTS_FAILED
+        if session.exitstatus in (pytest.ExitCode.OK, pytest.ExitCode.NO_TESTS_COLLECTED):
+            session.exitstatus = pytest.ExitCode.TESTS_FAILED
     elif state.only and session.exitstatus == pytest.ExitCode.NO_TESTS_COLLECTED:
         session.exitstatus = pytest.ExitCode.OK
 

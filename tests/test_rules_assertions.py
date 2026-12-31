@@ -317,6 +317,8 @@ class TestTautologicalAssertionRule:
             "assert True and 1",
             "assert a == a == b",
             "assert a == b == b",
+            "assert 0 <= len(items) >= 0",
+            "assert 0 <= len(items) <= 10 == 10",
         ],
     )
     def test_true_positives(self, assertion: str) -> None:
@@ -359,6 +361,10 @@ class TestTautologicalAssertionRule:
             "assert 0 < len(items)",
             "assert 1 <= len(items)",
             "assert len(items) == 0",
+            "assert 0 <= len(items) <= 10",
+            "assert 10 >= len(items) >= 0",
+            "assert -1 < len(items) < 10",
+            "assert 10 > len(items) > -1",
             "assert a == b",
             "assert a == b == c",
             "assert cond and True",

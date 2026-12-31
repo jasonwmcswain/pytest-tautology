@@ -264,6 +264,9 @@ def _contains_call_or_effect(expr: ast.expr) -> bool:
     )
 
 
+_LEN_NON_NEGATIVE_REASON = "checks that len(...) is non-negative, which is always True"
+
+
 def _compare_pair_tautology_reason(
     left: ast.expr,
     op: ast.cmpop,
@@ -288,14 +291,14 @@ def _compare_pair_tautology_reason(
         if bound is not None and (
             (isinstance(op, ast.GtE) and bound <= 0) or (isinstance(op, ast.Gt) and bound < 0)
         ):
-            return "checks that len(...) is non-negative, which is always True"
+            return _LEN_NON_NEGATIVE_REASON
 
     if _is_len_call(right):
         bound = _extract_numeric_constant(left)
         if bound is not None and (
             (isinstance(op, ast.LtE) and bound <= 0) or (isinstance(op, ast.Lt) and bound < 0)
         ):
-            return "checks that len(...) is non-negative, which is always True"
+            return _LEN_NON_NEGATIVE_REASON
 
     return None
 
@@ -365,10 +368,17 @@ def _assertion_tautology_reason(expr: ast.expr) -> str | None:
     """Return a tautology explanation for an `assert` expression, including chained compares."""
     if isinstance(expr, ast.Compare):
         operands = [expr.left, *expr.comparators]
-        for idx, op in enumerate(expr.ops):
-            reason = _compare_pair_tautology_reason(operands[idx], op, operands[idx + 1])
-            if reason is not None:
-                return reason
+        pair_reasons = [
+            _compare_pair_tautology_reason(operands[idx], op, operands[idx + 1])
+            for idx, op in enumerate(expr.ops)
+        ]
+        exempt_len_bound = len(expr.ops) > 1 and any(reason is None for reason in pair_reasons)
+        for reason in pair_reasons:
+            if reason is None:
+                continue
+            if exempt_len_bound and reason == _LEN_NON_NEGATIVE_REASON:
+                continue
+            return reason
         return None
     return _always_true_reason(expr)
 
