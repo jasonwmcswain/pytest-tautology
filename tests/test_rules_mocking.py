@@ -483,6 +483,18 @@ class TestMockEchoRule:
         assert len(findings) == 1
         assert findings[0].line == 8
 
+    def test_fixture_injected_mock_without_mock_import(self) -> None:
+        source = """
+        def test_fixture_echo(mock_client):
+            mock_client.fetch.return_value = {"ok": True}
+            assert mock_client.fetch() == {"ok": True}
+        """
+        findings = _check_single(self.rule, source)
+        assert len(findings) == 1
+        assert findings[0].rule_id == "TAU004"
+        assert findings[0].severity == "error"
+        assert findings[0].line == 4
+
 
 # ---------------------------------------------------------------------------
 # TAU005: PatchExplosionRule

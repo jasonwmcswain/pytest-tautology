@@ -151,23 +151,37 @@ def test_tautology_ignore_marker_works_with_strict_markers(
 
 def test_cli_flag_fail_on_none_and_warning(pytester: pytest.Pytester) -> None:
     pytester.makepyfile(
-        test_severities="""
+        test_warning="""
         def test_vacuous_warning():
             result = {"ok": True}
             assert result is not None
         """
     )
 
-    default_res = pytester.runpytest("--tautology-only")
+    default_res = pytester.runpytest("--tautology-only", "test_warning.py")
     assert default_res.ret == pytest.ExitCode.OK
     assert "TAU003" in default_res.stdout.str()
 
-    warn_res = pytester.runpytest("--tautology-only", "--tautology-fail-on=warning")
+    warn_res = pytester.runpytest(
+        "--tautology-only", "--tautology-fail-on=warning", "test_warning.py"
+    )
     assert warn_res.ret == pytest.ExitCode.TESTS_FAILED
     assert "TAU003" in warn_res.stdout.str()
 
-    none_res = pytester.runpytest("--tautology-only", "--tautology-fail-on=none")
+    pytester.makepyfile(
+        test_error="""
+        def test_tautological_error():
+            assert True
+        """
+    )
+
+    error_default_res = pytester.runpytest("--tautology-only", "test_error.py")
+    assert error_default_res.ret == pytest.ExitCode.TESTS_FAILED
+    assert "TAU002" in error_default_res.stdout.str()
+
+    none_res = pytester.runpytest("--tautology-only", "--tautology-fail-on=none", "test_error.py")
     assert none_res.ret == pytest.ExitCode.OK
+    assert "TAU002" in none_res.stdout.str()
 
 
 def test_cli_flags_max_mocks_select_ignore(pytester: pytest.Pytester) -> None:

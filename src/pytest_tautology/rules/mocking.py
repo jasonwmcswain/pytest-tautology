@@ -476,13 +476,9 @@ class MockEchoRule:
         if not ctx.assertions:
             return []
         if not ctx.patch_calls and ctx.end_line <= len(ctx.source_lines):
-            has_mock_import = any(
-                val.rsplit(".", 1)[-1] in _MOCK_CONSTRUCTOR_NAMES for val in ctx.imports.values()
-            )
-            if not has_mock_import:
-                body_lines = ctx.source_lines[ctx.node.lineno - 1 : ctx.end_line]
-                if not any("Mock" in line for line in body_lines):
-                    return []
+            body_lines = ctx.source_lines[ctx.node.lineno - 1 : ctx.end_line]
+            if not any("return_value" in line for line in body_lines):
+                return []
 
         state = _MockEchoState()
         body_patches_by_id: dict[int, PatchSite] = {}
