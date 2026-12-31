@@ -160,11 +160,14 @@ def _activate_patch_site(
     state: _MockEchoState,
     *,
     track_restore: dict[str, object] | None = None,
+    track_bound_restore: dict[str, str | None] | None = None,
 ) -> None:
     """Record a `PatchSite`'s mock bindings and return value in `state`."""
     binding = _resolve_site_binding(site, state)
 
     if site.bound_name is not None:
+        if track_bound_restore is not None and site.bound_name not in track_bound_restore:
+            track_bound_restore[site.bound_name] = state.bound_to_patch_target.get(site.bound_name)
         state.mock_result_vars.pop(site.bound_name, None)
         state.var_values.pop(site.bound_name, None)
         if site.target is not None:
@@ -176,10 +179,13 @@ def _activate_patch_site(
         else:
             state.mock_return_values.pop(site.bound_name, None)
 
-    if site.target is not None and binding is not None:
+    if site.target is not None:
         if track_restore is not None and site.target not in track_restore:
             track_restore[site.target] = state.patched_return_values.get(site.target, _MISSING)
-        state.patched_return_values[site.target] = binding
+        if binding is not None:
+            state.patched_return_values[site.target] = binding
+        else:
+            state.patched_return_values.pop(site.target, None)
 
 
 def _invalidate_name(name: str, state: _MockEchoState) -> None:
@@ -220,8 +226,8 @@ def _match_mock_call(
         if (
             dotted == target
             or resolved_call in (target, resolved_target)
-            or target.endswith(f".{dotted}")
-            or resolved_target.endswith(f".{dotted}")
+            or target.endswith(f".{resolved_call}")
+            or resolved_target.endswith(f".{resolved_call}")
         ):
             return _MockResultOrigin(callable_label=dotted, binding=binding)
 
@@ -532,11 +538,17 @@ class MockEchoRule:
 
                 if isinstance(stmt, (ast.With, ast.AsyncWith)):
                     restore_patched: dict[str, object] = {}
+                    restore_bound: dict[str, str | None] = {}
                     for item in stmt.items:
                         if isinstance(item.context_expr, ast.Call):
                             site = body_patches_by_id.get(id(item.context_expr))
                             if site is not None:
-                                _activate_patch_site(site, state, track_restore=restore_patched)
+                                _activate_patch_site(
+                                    site,
+                                    state,
+                                    track_restore=restore_patched,
+                                    track_bound_restore=restore_bound,
+                                )
                                 continue
                         _activate_expr_patches(
                             item.context_expr, state, body_patches_by_id, ctx.imports
@@ -549,6 +561,11 @@ class MockEchoRule:
                             state.patched_return_values.pop(target_key, None)
                         elif isinstance(previous, _ReturnValueBinding):
                             state.patched_return_values[target_key] = previous
+                    for bound_name, prev_target in restore_bound.items():
+                        if prev_target is None:
+                            state.bound_to_patch_target.pop(bound_name, None)
+                        else:
+                            state.bound_to_patch_target[bound_name] = prev_target
                     continue
 
                 if isinstance(stmt, (ast.If, ast.For, ast.AsyncFor, ast.While)):

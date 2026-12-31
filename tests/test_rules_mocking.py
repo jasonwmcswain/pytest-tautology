@@ -418,6 +418,29 @@ class TestMockEchoRule:
                 assert calc() == 42
             """,
             """
+            from unittest.mock import patch
+
+            def test_with_patch_return_value_assigned_in_body_does_not_leak_after_exit():
+                with patch("pkg.calc") as m:
+                    m.return_value = 42
+                assert calc() == 42
+            """,
+            """
+            from unittest.mock import patch
+
+            def test_inner_unconfigured_with_patch_clears_outer_return_value():
+                with patch("pkg.calc", return_value=1):
+                    with patch("pkg.calc"):
+                        assert calc() == 1
+            """,
+            """
+            from my_app.service import run
+
+            def test_explicit_import_sut_sharing_leaf_name_with_patched_collaborator(mocker):
+                mocker.patch("my_app.worker.run", return_value=42)
+                assert run() == 42
+            """,
+            """
             def test_monkeypatch_different_module_attr(monkeypatch):
                 monkeypatch.setattr(mod, "fetch", lambda: 99)
                 res = other.fetch()
@@ -445,6 +468,20 @@ class TestMockEchoRule:
     )
     def test_false_positive_guards(self, source: str) -> None:
         assert _check_single(self.rule, source) == []
+
+    def test_inner_unconfigured_with_patch_restores_outer_return_value_on_exit(self) -> None:
+        source = """
+        from unittest.mock import patch
+
+        def test_outer_restored_after_unconfigured_inner():
+            with patch("pkg.calc", return_value=1):
+                with patch("pkg.calc"):
+                    assert calc() == 1
+                assert calc() == 1
+        """
+        findings = _check_single(self.rule, source)
+        assert len(findings) == 1
+        assert findings[0].line == 8
 
 
 # ---------------------------------------------------------------------------
